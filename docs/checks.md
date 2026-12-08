@@ -5,6 +5,8 @@ I have included just the BSD specific checks, please refer to the aeacus docs fo
 
 
 ### FreeBSD Specific Checks
+# Update: 
+I have added a new feature for `scoring.conf` for the teamid prompt. If you have `teamid = false` in the `scoring.conf` no teamid prompt will be generated after running the release command. 
 
 `aeacus` on FreeBSD supports the same checks as the Linux version, plus a few checks unique to FreeBSD.
 

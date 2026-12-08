@@ -17,20 +17,46 @@ func runReleaseCommands(commands ...releaseCommand) error {
 	return nil
 }
 
-// writeDesktopFiles creates TeamID.txt and its shortcut, as well as links
-// to the ScoringReport, ReadMe, and other needed files. Identical to the
-// Linux behavior -- FreeBSD desktop environments (installed via pkg) honor
-// the same freedesktop.org .desktop entry format.
+// writeDesktopFiles creates TeamID.txt and its shortcut (when teamid is
+// enabled), as well as links to the ScoringReport, ReadMe, and other needed
+// files. FreeBSD desktop environments (installed via pkg) honor the same
+// freedesktop.org .desktop entry format as Linux.
 func writeDesktopFiles() error {
-	return runReleaseCommands(
-		releaseCommand{"Creating or emptying TeamID.txt...", "echo 'YOUR-TEAMID-HERE' > " + dirPath + "TeamID.txt"},
-		releaseCommand{"Setting TeamID.txt permissions...", "chmod 666 " + dirPath + "TeamID.txt"},
-		releaseCommand{"Setting TeamID.txt ownership...", "chown " + conf.User + ":" + conf.User + " " + dirPath + "TeamID.txt"},
-		releaseCommand{"Creating the Desktop directory...", "mkdir -p /home/" + conf.User + "/Desktop/"},
-		releaseCommand{"Writing shortcuts to Desktop...", "cp " + dirPath + "misc/desktop/*.desktop /home/" + conf.User + "/Desktop/"},
+	cmds := []releaseCommand{
+		{"Creating the Desktop directory...", "mkdir -p /home/" + conf.User + "/Desktop/"},
+	}
+
+	if conf.TeamID {
+		cmds = append(cmds,
+			releaseCommand{"Creating or emptying TeamID.txt...", "echo 'YOUR-TEAMID-HERE' > " + dirPath + "TeamID.txt"},
+			releaseCommand{"Setting TeamID.txt permissions...", "chmod 666 " + dirPath + "TeamID.txt"},
+			releaseCommand{"Setting TeamID.txt ownership...", "chown " + conf.User + ":" + conf.User + " " + dirPath + "TeamID.txt"},
+		)
+	} else {
+		info("teamid = false: skipping TeamID.txt and TeamID desktop shortcut")
+	}
+
+	// Copy desktop shortcuts; exclude TeamID.desktop when teamid is disabled.
+	if conf.TeamID {
+		cmds = append(cmds,
+			releaseCommand{"Writing shortcuts to Desktop...", "cp " + dirPath + "misc/desktop/*.desktop /home/" + conf.User + "/Desktop/"},
+		)
+	} else {
+		cmds = append(cmds,
+			releaseCommand{"Writing shortcuts to Desktop (no TeamID)...",
+				"cp " + dirPath + "misc/desktop/ReadMe.desktop " +
+					dirPath + "misc/desktop/ScoringReport.desktop " +
+					dirPath + "misc/desktop/StopScoring.desktop " +
+					"/home/" + conf.User + "/Desktop/"},
+		)
+	}
+
+	cmds = append(cmds,
 		releaseCommand{"Making Desktop shortcuts executable...", "chmod +x /home/" + conf.User + "/Desktop/*.desktop"},
 		releaseCommand{"Setting Desktop shortcut ownership...", "chown " + conf.User + ":" + conf.User + " /home/" + conf.User + "/Desktop/*"},
 	)
+
+	return runReleaseCommands(cmds...)
 }
 
 // configureAutologin configures the auto-login capability for LightDM and
@@ -93,33 +119,62 @@ func installFont() error {
 // start-stop-daemon-based init.d script.
 func installService() error {
 	info("Installing service...")
+	phocusPath := dirPath + "phocus"
 	rcScript := `#!/bin/sh
 #
 # PROVIDE: aeacus
-# REQUIRE: NETWORKING DAEMON
+# REQUIRE: LOGIN FILESYSTEMS
 # KEYWORD: shutdown
 
 . /etc/rc.subr
 
 name="aeacus"
+desc="Aeacus scoring engine (phocus)"
 rcvar="aeacus_enable"
-pidfile="/var/run/${name}.pid"
-command="/usr/sbin/daemon"
-command_args="-P ${pidfile} -r -f ` + dirPath + `phocus"
 
 load_rc_config $name
+
 : ${aeacus_enable:="NO"}
+
+pidfile="/var/run/${name}.pid"
+procname="` + phocusPath + `"
+command="/usr/sbin/daemon"
+# -P: write pid of daemon helper
+# -r: restart child if it exits
+# -f: redirect child stdout/stderr to /dev/null
+command_args="-P ${pidfile} -r -f ${procname}"
 
 run_rc_command "$1"
 `
 	if err := writeFileResult("/usr/local/etc/rc.d/aeacus", rcScript); err != nil {
 		return fmt.Errorf("write aeacus rc.d service: %w", err)
 	}
-	return runReleaseCommands(
+
+	// Ensure phocus is executable before enabling/starting the service.
+	if err := runReleaseCommands(
 		releaseCommand{"Making the aeacus service executable...", "/bin/chmod 0555 /usr/local/etc/rc.d/aeacus"},
+		releaseCommand{"Ensuring phocus is executable...", "/bin/chmod 0555 " + phocusPath},
 		releaseCommand{"Enabling the aeacus service...", `/usr/sbin/sysrc aeacus_enable="YES"`},
-		releaseCommand{"Starting the aeacus service...", "/usr/sbin/service aeacus start"},
-	)
+	); err != nil {
+		return err
+	}
+
+	// Start the service. If it fails (e.g. environment not fully ready during
+	// image bake), keep going after a warning — it is enabled and will start
+	// on the next boot.
+	info("Starting the aeacus service...")
+	if err := shellCommand("/usr/sbin/service aeacus start"); err != nil {
+		warn("Could not start aeacus service now (" + err.Error() + "). It is enabled and should start on reboot.")
+		// Try once more with onestart in case the rc.d cache was stale.
+		if err2 := shellCommand("/usr/sbin/service aeacus onestart"); err2 != nil {
+			warn("onestart also failed: " + err2.Error())
+		} else {
+			info("aeacus service started via onestart")
+		}
+	} else {
+		info("aeacus service started successfully")
+	}
+	return nil
 }
 
 // cleanUp for FreeBSD is primarily focused on removing cached files,
@@ -129,15 +184,16 @@ func cleanUp() error {
 	findPaths := "/bin /etc /home /root /sbin /usr /var"
 
 	if err := runReleaseCommands(
-		releaseCommand{"Changing perms to 755 in " + dirPath + "...", "chmod 755 -R " + dirPath},
-		releaseCommand{"Removing aeacus binary...", "rm " + dirPath + "aeacus"},
-		releaseCommand{"Removing scoring.conf...", "rm " + dirPath + "scoring.conf*"},
+		// FreeBSD/Linux chmod wants flags before the mode: chmod -R 755 PATH
+		releaseCommand{"Changing perms to 755 in " + dirPath + "...", "chmod -R 755 " + dirPath},
+		releaseCommand{"Removing aeacus binary...", "rm -f " + dirPath + "aeacus"},
+		releaseCommand{"Removing scoring.conf...", "rm -f " + dirPath + "scoring.conf*"},
 		releaseCommand{"Removing misc files...", "rm -rf " + dirPath + "misc/"},
 		releaseCommand{"Removing ReadMe configuration...", "find " + dirPath + " -name '[R|r]*.conf' -type f -delete"},
 		releaseCommand{"Removing README.md...", "rm -rf " + dirPath + "README.md"},
 		releaseCommand{"Removing Git metadata...", "rm -rf " + dirPath + ".git " + dirPath + ".github"},
-		releaseCommand{"Removing Go source...", "rm -rf " + dirPath + "*.go " + dirPath + "go.*"},
-		releaseCommand{"Removing Makefile...", "rm -rf " + dirPath + "Makefile"},
+		releaseCommand{"Removing Go source...", "rm -f " + dirPath + "*.go " + dirPath + "go.*"},
+		releaseCommand{"Removing Makefile...", "rm -f " + dirPath + "Makefile"},
 		releaseCommand{"Removing documentation...", "rm -rf " + dirPath + "docs"},
 	); err != nil {
 		return err

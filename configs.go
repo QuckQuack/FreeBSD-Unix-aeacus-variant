@@ -28,6 +28,12 @@ func parseConfig(configContent string) {
 		}
 	}
 
+	// teamid defaults to true when omitted so existing configs keep TeamID behavior.
+	// Set teamid = false in scoring.conf to disable TeamID prompt/requirement.
+	if !md.IsDefined("teamid") {
+		conf.TeamID = true
+	}
+
 	// If there's no remote, local must be enabled.
 	if conf.Remote == "" {
 		conf.Local = true
@@ -136,6 +142,11 @@ func printConfig() {
 	}
 	if conf.Local {
 		pass("Local:", conf.Local)
+	}
+	if conf.TeamID {
+		pass("TeamID required:", conf.TeamID)
+	} else {
+		pass("TeamID required:", false)
 	}
 	if conf.EndDate != "" {
 		pass("End Date:", conf.EndDate)

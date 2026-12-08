@@ -65,6 +65,7 @@ type hintItem struct {
 type config struct {
 	Local    bool
 	Shell    bool
+	TeamID   bool // if true (default), require TeamID.txt / prompt; set teamid = false to disable
 	EndDate  string
 	Name     string
 	OS       string

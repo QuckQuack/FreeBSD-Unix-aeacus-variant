@@ -23,6 +23,12 @@ const (
 )
 
 func readTeamID() {
+	// When teamid = false in scoring.conf, skip TeamID requirement entirely.
+	if !conf.TeamID {
+		teamID = "NO-TEAMID"
+		return
+	}
+
 	fileContent, err := readFile(dirPath + "TeamID.txt")
 	fileContent = strings.TrimSpace(fileContent)
 	if err != nil {
@@ -41,7 +47,7 @@ func readTeamID() {
 		fail("TeamID.txt is empty!")
 		sendNotification("TeamID.txt is empty!")
 		if conf.Remote != "" {
-			conn.OverallStatus = RED
+			conn.OverallColor = RED
 			conn.OverallStatus = "Your TeamID is empty! Failed to score image."
 			conn.Status = false
 		}

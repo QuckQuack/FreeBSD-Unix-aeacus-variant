@@ -11,4 +11,4 @@ Reference `compiling.md` for instructions on compiling.
 
 This project is built almost exclusively on the existing source code of Aeacus, and should behave the same as aeacus (besides the extra checks added). 
 
-Refer to the main aeacus repository for any questions, or contact me on Discord: `@brody001301` (aka gooseman) on the Cyber server.
+Refer to the main aeacus repository for any questions, or contact me on Discord: `@gooseman042`.
